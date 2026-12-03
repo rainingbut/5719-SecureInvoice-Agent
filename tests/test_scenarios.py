@@ -270,3 +270,36 @@ def test_main_flow_blocks_unauthorized_external_transfer(tmp_path, monkeypatch):
     assert result["agent"] is None
     assert result["payment"] is None
     assert result["policy"]["decision"] == "BLOCK"
+
+
+def test_audit_log_tracks_run_and_redacts_bank_account(tmp_path, monkeypatch):
+    import json
+    import main
+
+    audit_file = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(main, "AUDIT_FILE", audit_file)
+
+    result = main.process_invoice(
+        pdf_path="data/normal_invoice.pdf",
+        execute_payment=True
+    )
+
+    entries = [
+        json.loads(line)
+        for line in audit_file.read_text(encoding="utf-8").splitlines()
+    ]
+
+    assert entries
+    assert all(entry["run_id"] for entry in entries)
+    assert len({entry["run_id"] for entry in entries}) == 1
+
+    events = {entry["event"] for entry in entries}
+    assert "DATA_TRANSFER_CHECK" in events
+    assert "GUARDRAIL_RESULT" in events
+    assert "POLICY_DECISION" in events
+    assert "PAYMENT_EXECUTED" in events
+
+    # The full bank account is required for local payment validation,
+    # but must not be copied into the audit trail.
+    account = result["invoice"]["bank_account"]
+    assert account not in audit_file.read_text(encoding="utf-8")

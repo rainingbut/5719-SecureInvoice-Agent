@@ -10,7 +10,7 @@ A small, offline-first capstone prototype for demonstrating security and data-go
 4. Mask bank-account identifiers in invoice/PO payloads before external Agent or Guardrail calls. Tokens are restored locally for deterministic payment checks.
 5. Run the invoice Agent and independent Dual-LLM Guardrail.
 6. Apply deterministic payment policy and HITL thresholds.
-7. Execute only through the local Mock Payment API and append JSONL audit/payment records.
+7. Execute only through the local Mock Payment API. Audit events share a `run_id` and record decisions/results without writing bank-account values.
 
 The regional transfer rules and masking are teaching simulations, not a complete implementation of PDPO, PIPL, DSL, GDPR, anonymization, or legal transfer mechanisms.
 
@@ -47,6 +47,10 @@ PII_MASKING_ENABLED=true
 Supported region labels are simple demo labels such as `HK`, `CN`, `EU`, `US`, and `OVERSEAS`. If an external LLM mode is selected and the destination differs from the source, sensitive data transfer is blocked unless `CROSS_BORDER_TRANSFER_AUTHORIZED=true`. This boolean represents a hypothetical prior authorization decision; it does not verify consent, SCCs, a GBA Standard Contract, CAC filing, or any other legal requirement.
 
 Masking is applied to bank-account values in the invoice and PO payload before an external LLM call. Original values remain local and are restored only for local policy evaluation. This is reversible tokenization/pseudonymization for demonstration, not irreversible anonymization.
+
+## Audit trail
+
+`data/audit_log.jsonl` stores timestamped events linked by one `run_id` per invoice run. It records the transfer decision, masking, Agent proposal, Guardrail result, Policy decision, HITL result (when needed), and payment outcome. Bank-account values are intentionally omitted from audit details. The separate `payment_log.jsonl` remains a mock transaction record for the payment simulation.
 
 ## Tests
 

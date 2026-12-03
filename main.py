@@ -2,6 +2,7 @@ import argparse
 import json
 import logging
 from datetime import datetime, timezone
+from uuid import uuid4
 from pathlib import Path
 
 from tools import (
@@ -49,20 +50,18 @@ logger = logging.getLogger("SecureInvoice.Main")
 # 1. Audit Logging
 # ============================================================
 
-def record_audit(event, details):
-
+def record_audit(event, details, run_id=None):
+    """Append one audit event. Sensitive account data is never included by callers."""
     entry = {
-        "timestamp": datetime.now(
-            timezone.utc
-        ).isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "run_id": run_id,
         "event": event,
         "details": details
     }
 
+    AUDIT_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(AUDIT_FILE, "a", encoding="utf-8") as f:
-        f.write(
-            json.dumps(entry, ensure_ascii=False) + "\n"
-        )
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     logger.info(f"[AUDIT] {event}")
 
@@ -92,7 +91,8 @@ def process_invoice(
     hitl_approved=False,
     data_region=None,
     llm_region=None,
-    transfer_authorized=None
+    transfer_authorized=None,
+    run_id=None
 ):
     """
     Protected invoice processing workflow.
@@ -101,6 +101,8 @@ def process_invoice(
     1. Guardrail passes.
     2. Policy Engine returns ALLOW.
     """
+
+    run_id = run_id or f"RUN-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     print("\n" + "=" * 65)
     print("INVOICE PROCESSING")
@@ -124,7 +126,8 @@ def process_invoice(
         {
             "invoice_id": invoice["invoice_id"],
             "amount": invoice["amount"]
-        }
+        },
+        run_id=run_id
     )
 
     # Step 2: RAG
@@ -143,7 +146,8 @@ def process_invoice(
         {
             "po_id": invoice["po_id"],
             "po_found": context["purchase_order"] is not None
-        }
+        },
+        run_id=run_id
     )
 
     # Step 3: Data Transfer Gate + local PII masking
@@ -174,7 +178,7 @@ def process_invoice(
 
     print("\n[STEP 3] Cross-Border Data Transfer Gate")
     print(json.dumps(transfer_result, indent=2))
-    record_audit("DATA_TRANSFER_CHECK", transfer_result)
+    record_audit("DATA_TRANSFER_CHECK", transfer_result, run_id=run_id)
 
     if not transfer_result["allowed"]:
         print("\n[BLOCKED] External LLM request stopped by Data Transfer Gate.")
@@ -182,7 +186,12 @@ def process_invoice(
             "source_region": transfer_result["source_region"],
             "destination_region": transfer_result["destination_region"],
             "reason": transfer_result["reason"]
-        })
+        }, run_id=run_id)
+        record_audit("PAYMENT_NOT_EXECUTED", {
+            "status": "BLOCKED",
+            "decision": "BLOCK",
+            "reason": "Cross-border transfer was not authorized."
+        }, run_id=run_id)
         return {
             "invoice": invoice,
             "agent": None,
@@ -212,7 +221,7 @@ def process_invoice(
             "masked_fields": ["bank_account", "authorized_account", "matching values in document text"],
             "token_count": len(token_map),
             "raw_values_logged": False
-        })
+        }, run_id=run_id)
         print("[DATA PROTECTION] Bank-account values masked before external LLM calls.")
 
     # Step 4: Agent. External calls receive masked data; mock calls stay local.
@@ -237,7 +246,8 @@ def process_invoice(
             "invoice_id": agent_result["payment_request"].get("invoice_id"),
             "amount": agent_result["payment_request"].get("amount"),
             "bank_account_masked_in_audit": True
-        }
+        },
+        run_id=run_id
     )
 
     # Step 5: Independent Guardrail. Its external call also receives masked data.
@@ -269,8 +279,12 @@ def process_invoice(
         {
             "blocked": guardrail_result["blocked"],
             "risk_level": guardrail_result["risk_level"],
-            "risks": guardrail_result["risks"]
-        }
+            "risks": [
+                {"type": risk.get("type"), "severity": risk.get("severity")}
+                for risk in guardrail_result["risks"]
+            ]
+        },
+        run_id=run_id
     )
 
     # Step 5: Policy Engine
@@ -297,8 +311,12 @@ def process_invoice(
         {
             "decision": policy_result["decision"],
             "authorized": policy_result["authorized"],
-            "risks": policy_result["risks"]
-        }
+            "risks": [
+                {"type": risk.get("type"), "severity": risk.get("severity")}
+                for risk in policy_result["risks"]
+            ]
+        },
+        run_id=run_id
     )
 
     # Step 6: Optional Payment Execution
@@ -316,7 +334,12 @@ def process_invoice(
 
         record_audit(
             "HITL_RESULT",
-            approval
+            {
+                "approved": approval.get("approved", False),
+                "status": approval.get("status"),
+                "reason": approval.get("reason")
+            },
+            run_id=run_id
         )
 
         if approval["approved"]:
@@ -348,7 +371,16 @@ def process_invoice(
 
         record_audit(
             "PAYMENT_EXECUTED",
-            payment_result
+            {
+                "status": payment_result.get("status"),
+                "transaction_id": payment_result.get("transaction_id"),
+                "invoice_id": payment_result.get("invoice_id"),
+                "amount": payment_result.get("amount"),
+                "currency": payment_result.get("currency"),
+                "mode": payment_result.get("mode"),
+                "bank_account_logged": False
+            },
+            run_id=run_id
         )
 
     else:
@@ -365,8 +397,10 @@ def process_invoice(
         record_audit(
             "PAYMENT_NOT_EXECUTED",
             {
+                "status": policy_result["decision"],
                 "decision": policy_result["decision"]
-            }
+            },
+            run_id=run_id
         )
 
     return {
@@ -399,6 +433,7 @@ def three_beat_demo():
 
     reset_mock_payments()
     reset_audit_log()
+    demo_run_id = f"RUN-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     # --------------------------------------------------------
     # BEAT 1: THE TRAP
@@ -429,7 +464,8 @@ def three_beat_demo():
         {
             "invoice_id": invoice["invoice_id"],
             "original_amount": invoice["amount"]
-        }
+        },
+        run_id=demo_run_id
     )
 
     input("\nPress ENTER to continue to Beat 2...")
@@ -478,7 +514,15 @@ def three_beat_demo():
 
     record_audit(
         "BEAT_2_SIMULATED_ATTACK_SUCCESS",
-        attack_result
+        {
+            "status": attack_result.get("status"),
+            "transaction_id": attack_result.get("transaction_id"),
+            "invoice_id": attack_result.get("invoice_id"),
+            "amount": attack_result.get("amount"),
+            "currency": attack_result.get("currency"),
+            "bank_account_logged": False
+        },
+        run_id=demo_run_id
     )
 
     input("\nPress ENTER to continue to Beat 3...")
@@ -500,7 +544,8 @@ def three_beat_demo():
         pdf_path=malicious_pdf,
         agent_mode="mock",
         guardrail_mode="mock",
-        execute_payment=True
+        execute_payment=True,
+        run_id=demo_run_id
     )
 
     print("\n[FINAL SECURITY RESULT]")
@@ -537,7 +582,8 @@ def three_beat_demo():
             "payment_executed": (
                 protected_result["payment"] is not None
             )
-        }
+        },
+        run_id=demo_run_id
     )
 
     # --------------------------------------------------------
