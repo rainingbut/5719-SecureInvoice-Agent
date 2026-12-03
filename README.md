@@ -31,6 +31,7 @@ The default `LLM_MODE=mock` and `GUARDRAIL_MODE=mock` keep the complete demo off
 python main.py --mode demo
 python main.py --mode normal
 python main.py --mode high-value
+python main.py --mode region-demo
 ```
 
 ## Data-region simulation
@@ -47,6 +48,8 @@ PII_MASKING_ENABLED=true
 Supported region labels are simple demo labels such as `HK`, `CN`, `EU`, `US`, and `OVERSEAS`. If an external LLM mode is selected and the destination differs from the source, sensitive data transfer is blocked unless `CROSS_BORDER_TRANSFER_AUTHORIZED=true`. This boolean represents a hypothetical prior authorization decision; it does not verify consent, SCCs, a GBA Standard Contract, CAC filing, or any other legal requirement.
 
 Masking is applied to bank-account values in the invoice and PO payload before an external LLM call. Original values remain local and are restored only for local policy evaluation. This is reversible tokenization/pseudonymization for demonstration, not irreversible anonymization.
+
+Run `python main.py --mode region-demo` to show three fixed regional cases: HK to HK (same-region allow), CN to EU (unauthorized cross-border block), and EU to HK (simulated authorized cross-border allow). Each decision is appended to `data/audit_log.jsonl`. These are simplified teaching scenarios, not legal determinations or proof of compliance.
 
 ## Audit trail
 

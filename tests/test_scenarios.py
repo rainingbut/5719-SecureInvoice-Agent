@@ -303,3 +303,32 @@ def test_audit_log_tracks_run_and_redacts_bank_account(tmp_path, monkeypatch):
     # but must not be copied into the audit trail.
     account = result["invoice"]["bank_account"]
     assert account not in audit_file.read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------
+# Regional data-flow demo
+# ------------------------------------------------------------
+
+def test_regional_data_flow_demo_scenarios_and_audit(tmp_path, monkeypatch):
+    import json
+    import main
+
+    audit_file = tmp_path / "regional_audit.jsonl"
+    monkeypatch.setattr(main, "AUDIT_FILE", audit_file)
+
+    results = main.regional_data_flow_demo()
+
+    assert [item["decision"] for item in results] == [
+        "ALLOWED", "BLOCKED", "ALLOWED"
+    ]
+    assert results[0]["cross_border"] is False
+    assert results[1]["cross_border"] is True
+    assert results[2]["cross_border"] is True
+
+    entries = [
+        json.loads(line)
+        for line in audit_file.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(entries) == 3
+    assert all(entry["event"] == "REGIONAL_DEMO_TRANSFER" for entry in entries)
+    assert all(entry["run_id"] for entry in entries)

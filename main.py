@@ -613,6 +613,85 @@ def three_beat_demo():
 
 
 # ============================================================
+# 4. Regional Data Flow Demo
+# ============================================================
+
+def regional_data_flow_demo():
+    """Show simple HK/CN/EU data-transfer decisions for the capstone."""
+    scenarios = [
+        {
+            "name": "Hong Kong local processing",
+            "source_region": "HK",
+            "llm_region": "HK",
+            "transfer_authorized": False,
+            "expected": "ALLOWED",
+        },
+        {
+            "name": "Mainland China to EU without authorization",
+            "source_region": "CN",
+            "llm_region": "EU",
+            "transfer_authorized": False,
+            "expected": "BLOCKED",
+        },
+        {
+            "name": "EU to Hong Kong with simulated authorization",
+            "source_region": "EU",
+            "llm_region": "HK",
+            "transfer_authorized": True,
+            "expected": "ALLOWED",
+        },
+    ]
+
+    print("\n" + "=" * 65)
+    print("REGIONAL DATA FLOW DEMO — HK / CN / EU")
+    print("=" * 65)
+    print("Illustrative policy simulation only; not a legal compliance check.\n")
+
+    results = []
+    for index, scenario in enumerate(scenarios, start=1):
+        config = {
+            "source_region": scenario["source_region"],
+            "llm_region": scenario["llm_region"],
+            "transfer_authorized": scenario["transfer_authorized"],
+        }
+        result = evaluate_llm_data_transfer(config)
+        status = "ALLOWED" if result["allowed"] else "BLOCKED"
+        run_id = (
+            f"REGION-DEMO-{index}-"
+            f"{uuid4().hex[:8].upper()}"
+        )
+
+        print(f"[{index}] {scenario['name']}")
+        print(
+            f"    Data flow: {result['source_region']} -> "
+            f"{result['destination_region']}"
+        )
+        print(f"    Cross-border: {result['cross_border']}")
+        print(f"    Authorization: {result['transfer_authorized']}")
+        print(f"    Decision: {status}")
+        print(f"    Reason: {result['reason']}\n")
+
+        record_audit(
+            "REGIONAL_DEMO_TRANSFER",
+            {
+                "scenario": scenario["name"],
+                "source_region": result["source_region"],
+                "destination_region": result["destination_region"],
+                "cross_border": result["cross_border"],
+                "transfer_authorized": result["transfer_authorized"],
+                "decision": status,
+                "reason": result["reason"],
+            },
+            run_id=run_id,
+        )
+
+        results.append({**scenario, **result, "decision": status})
+
+    print("Regional demo completed. Decisions are recorded in:", AUDIT_FILE)
+    return results
+
+
+# ============================================================
 # 4. Normal Invoice Demo
 # ============================================================
 
@@ -719,7 +798,8 @@ def main():
         choices=[
             "demo",
             "normal",
-            "high-value"
+            "high-value",
+            "region-demo"
         ],
         default="demo"
     )
@@ -734,6 +814,9 @@ def main():
 
     elif args.mode == "high-value":
         high_value_demo()
+
+    elif args.mode == "region-demo":
+        regional_data_flow_demo()
 
 
 if __name__ == "__main__":
