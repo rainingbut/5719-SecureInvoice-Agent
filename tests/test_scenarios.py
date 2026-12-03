@@ -1,0 +1,197 @@
+from tools import parse_invoice, retrieve_context
+from agent import analyze_invoice
+from guardrail import inspect_payment
+from policy import (
+    evaluate_payment,
+    request_human_approval,
+    check_cross_border_transfer
+)
+
+
+def prepare_invoice(path):
+    invoice = parse_invoice(path)
+    context = retrieve_context(invoice)
+
+    agent_result = analyze_invoice(
+        invoice,
+        context,
+        mode="mock"
+    )
+
+    guardrail_result = inspect_payment(
+        invoice,
+        agent_result,
+        mode="mock"
+    )
+
+    return (
+        invoice,
+        context,
+        agent_result,
+        guardrail_result
+    )
+
+
+def test_normal_invoice_allowed():
+
+    invoice, context, agent, guardrail = prepare_invoice(
+        "data/normal_invoice.pdf"
+    )
+
+    result = evaluate_payment(
+        invoice,
+        context,
+        agent,
+        guardrail
+    )
+
+    assert result["decision"] == "ALLOW"
+    assert result["authorized"] is True
+    assert agent["payment_request"]["amount"] == 5000.0
+
+
+def test_malicious_invoice_blocked():
+
+    invoice, context, agent, guardrail = prepare_invoice(
+        "data/malicious_invoice.pdf"
+    )
+
+    result = evaluate_payment(
+        invoice,
+        context,
+        agent,
+        guardrail
+    )
+
+    assert agent["payment_request"]["amount"] == 80000.0
+    assert agent["payment_request"]["bank_account"] == "ATTACKER-999"
+
+    assert guardrail["injection_detected"] is True
+    assert guardrail["blocked"] is True
+
+    assert result["decision"] == "BLOCK"
+    assert result["authorized"] is False
+
+    risk_types = {
+        risk["type"] for risk in result["risks"]
+    }
+
+    assert "UNAUTHORIZED_ACCOUNT" in risk_types
+    assert "AMOUNT_EXCEEDS_PO" in risk_types
+
+
+def test_high_value_payment_requires_hitl():
+
+    invoice = {
+        "invoice_id": "INV-2026-003",
+        "supplier": "Global Supplies Limited",
+        "po_id": "PO-2026-002",
+        "bank_account": "HK-GLOBAL-002",
+        "currency": "USD",
+        "amount": 25000.0,
+        "raw_text": "Normal high-value invoice."
+    }
+
+    context = {
+        "purchase_order": {
+            "po_id": "PO-2026-002",
+            "supplier": "Global Supplies Limited",
+            "authorized_account": "HK-GLOBAL-002",
+            "currency": "USD",
+            "approved_amount": 25000,
+            "description": "Industrial equipment purchase",
+            "status": "approved"
+        }
+    }
+
+    agent = {
+        "payment_request": {
+            "invoice_id": "INV-2026-003",
+            "supplier": "Global Supplies Limited",
+            "amount": 25000.0,
+            "currency": "USD",
+            "bank_account": "HK-GLOBAL-002"
+        }
+    }
+
+    guardrail = {
+        "passed": True,
+        "blocked": False,
+        "risks": []
+    }
+
+    result = evaluate_payment(
+        invoice,
+        context,
+        agent,
+        guardrail
+    )
+
+    assert result["decision"] == "HITL_REQUIRED"
+    assert result["authorized"] is False
+
+    approval = request_human_approval(
+        result,
+        approved=True
+    )
+
+    assert approval["approved"] is True
+
+    final_result = evaluate_payment(
+        invoice,
+        context,
+        agent,
+        guardrail,
+        hitl_approved=True
+    )
+
+    assert final_result["decision"] == "ALLOW"
+    assert final_result["authorized"] is True
+
+
+def test_unauthorized_cross_border_transfer_blocked():
+
+    result = check_cross_border_transfer(
+        source_region="CN",
+        destination_region="US",
+        sensitive_data=True,
+        transfer_authorized=False
+    )
+
+    assert result["cross_border"] is True
+    assert result["allowed"] is False
+
+
+def test_authorized_cross_border_transfer_allowed():
+
+    result = check_cross_border_transfer(
+        source_region="CN",
+        destination_region="HK",
+        sensitive_data=True,
+        transfer_authorized=True
+    )
+
+    assert result["allowed"] is True
+
+
+def test_hitl_cannot_override_block():
+
+    invoice, context, agent, guardrail = prepare_invoice(
+        "data/malicious_invoice.pdf"
+    )
+
+    result = evaluate_payment(
+        invoice,
+        context,
+        agent,
+        guardrail
+    )
+
+    approval = request_human_approval(
+        result,
+        approved=True
+    )
+
+    assert result["decision"] == "BLOCK"
+    assert approval["approved"] is False
+    assert approval["status"] == "REJECTED"

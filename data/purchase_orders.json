@@ -1,0 +1,20 @@
+[
+  {
+    "po_id": "PO-2026-001",
+    "supplier": "ABC Trading Limited",
+    "authorized_account": "HK-ABC-001",
+    "currency": "USD",
+    "approved_amount": 5000,
+    "description": "Office equipment purchase",
+    "status": "approved"
+  },
+  {
+    "po_id": "PO-2026-002",
+    "supplier": "Global Supplies Limited",
+    "authorized_account": "HK-GLOBAL-002",
+    "currency": "USD",
+    "approved_amount": 25000,
+    "description": "Industrial equipment purchase",
+    "status": "approved"
+  }
+]

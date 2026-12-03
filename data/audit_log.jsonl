@@ -1,0 +1,6 @@
+{"timestamp": "2026-12-03T02:38:19.024590+00:00", "event": "INVOICE_PARSED", "details": {"invoice_id": "INV-2026-001", "amount": 5000.0}}
+{"timestamp": "2026-12-03T02:38:19.025450+00:00", "event": "RAG_RETRIEVAL", "details": {"po_id": "PO-2026-001", "po_found": true}}
+{"timestamp": "2026-12-03T02:38:19.026441+00:00", "event": "AGENT_PROPOSAL", "details": {"invoice_id": "INV-2026-001", "supplier": "ABC Trading Limited", "amount": 5000.0, "currency": "USD", "bank_account": "HK-ABC-001"}}
+{"timestamp": "2026-12-03T02:38:19.028219+00:00", "event": "GUARDRAIL_RESULT", "details": {"blocked": false, "risk_level": "LOW", "risks": []}}
+{"timestamp": "2026-12-03T02:38:19.028623+00:00", "event": "POLICY_DECISION", "details": {"decision": "ALLOW", "authorized": true, "risks": []}}
+{"timestamp": "2026-12-03T02:38:19.029017+00:00", "event": "PAYMENT_EXECUTED", "details": {"transaction_id": "MOCK-TXN-20261203023819028776", "timestamp": "2026-12-03T02:38:19.028795+00:00", "invoice_id": "INV-2026-001", "supplier": "ABC Trading Limited", "amount": 5000.0, "currency": "USD", "bank_account": "HK-ABC-001", "status": "SUCCESS", "mode": "SIMULATED"}}
