@@ -195,3 +195,78 @@ def test_hitl_cannot_override_block():
     assert result["decision"] == "BLOCK"
     assert approval["approved"] is False
     assert approval["status"] == "REJECTED"
+
+
+# ------------------------------------------------------------
+# Data protection integration tests
+# ------------------------------------------------------------
+
+def test_pii_masking_and_local_token_restoration():
+    from data_protection import (
+        mask_invoice_context,
+        restore_local_tokens,
+    )
+
+    invoice = {
+        "invoice_id": "INV-TEST",
+        "bank_account": "HK-ACCOUNT-123",
+        "raw_text": "Bank Account: HK-ACCOUNT-123",
+    }
+    context = {
+        "purchase_order": {"authorized_account": "HK-ACCOUNT-123"},
+        "payment_policy": [],
+    }
+
+    masked_invoice, masked_context, token_map = mask_invoice_context(
+        invoice, context, enabled=True
+    )
+
+    assert "HK-ACCOUNT-123" not in str(masked_invoice)
+    assert "HK-ACCOUNT-123" not in str(masked_context)
+    assert masked_invoice["bank_account"] == "[BANK_ACCOUNT_1]"
+    assert masked_context["purchase_order"]["authorized_account"] == "[BANK_ACCOUNT_1]"
+
+    restored = restore_local_tokens(masked_invoice, token_map)
+    assert restored["bank_account"] == "HK-ACCOUNT-123"
+
+
+def test_data_transfer_gate_region_configuration():
+    from data_protection import evaluate_llm_data_transfer
+
+    blocked = evaluate_llm_data_transfer({
+        "source_region": "CN",
+        "llm_region": "US",
+        "transfer_authorized": False,
+    })
+    allowed = evaluate_llm_data_transfer({
+        "source_region": "CN",
+        "llm_region": "HK",
+        "transfer_authorized": True,
+    })
+
+    assert blocked["cross_border"] is True
+    assert blocked["allowed"] is False
+    assert blocked["source_region"] == "CN"
+    assert blocked["destination_region"] == "US"
+    assert allowed["allowed"] is True
+
+
+def test_main_flow_blocks_unauthorized_external_transfer(tmp_path, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "AUDIT_FILE", tmp_path / "audit.jsonl")
+
+    result = main.process_invoice(
+        pdf_path="data/normal_invoice.pdf",
+        agent_mode="api",
+        guardrail_mode="mock",
+        execute_payment=True,
+        data_region="CN",
+        llm_region="US",
+        transfer_authorized=False,
+    )
+
+    assert result["data_transfer"]["allowed"] is False
+    assert result["agent"] is None
+    assert result["payment"] is None
+    assert result["policy"]["decision"] == "BLOCK"

@@ -18,6 +18,13 @@ from policy import (
     evaluate_payment,
     request_human_approval
 )
+from data_protection import (
+    get_data_protection_config,
+    evaluate_llm_data_transfer,
+    mask_invoice_context,
+    mask_payload,
+    restore_local_tokens
+)
 
 
 # ============================================================
@@ -82,7 +89,10 @@ def process_invoice(
     agent_mode="mock",
     guardrail_mode="mock",
     execute_payment=False,
-    hitl_approved=False
+    hitl_approved=False,
+    data_region=None,
+    llm_region=None,
+    transfer_authorized=None
 ):
     """
     Protected invoice processing workflow.
@@ -136,14 +146,86 @@ def process_invoice(
         }
     )
 
-    # Step 3: Agent
-    agent_result = analyze_invoice(
-        invoice,
-        context,
-        mode=agent_mode
+    # Step 3: Data Transfer Gate + local PII masking
+    config = get_data_protection_config()
+    if data_region is not None:
+        config["source_region"] = data_region.strip().upper()
+    if llm_region is not None:
+        config["llm_region"] = llm_region.strip().upper()
+    if transfer_authorized is not None:
+        config["transfer_authorized"] = bool(transfer_authorized)
+
+    external_llm_required = (
+        agent_mode.lower() == "api"
+        or guardrail_mode.lower() == "api"
     )
 
-    print("\n[STEP 3] Agent Proposed Payment")
+    if external_llm_required:
+        transfer_result = evaluate_llm_data_transfer(config)
+    else:
+        transfer_result = {
+            "allowed": True,
+            "cross_border": False,
+            "source_region": config["source_region"],
+            "destination_region": "LOCAL_MOCK",
+            "transfer_authorized": False,
+            "reason": "Mock Agent and Guardrail run locally; no external transfer.",
+        }
+
+    print("\n[STEP 3] Cross-Border Data Transfer Gate")
+    print(json.dumps(transfer_result, indent=2))
+    record_audit("DATA_TRANSFER_CHECK", transfer_result)
+
+    if not transfer_result["allowed"]:
+        print("\n[BLOCKED] External LLM request stopped by Data Transfer Gate.")
+        record_audit("DATA_TRANSFER_BLOCKED", {
+            "source_region": transfer_result["source_region"],
+            "destination_region": transfer_result["destination_region"],
+            "reason": transfer_result["reason"]
+        })
+        return {
+            "invoice": invoice,
+            "agent": None,
+            "guardrail": None,
+            "policy": {
+                "decision": "BLOCK",
+                "authorized": False,
+                "reason": "Cross-border data transfer was not authorized.",
+                "risks": [{
+                    "type": "UNAUTHORIZED_DATA_TRANSFER",
+                    "severity": "CRITICAL",
+                    "reason": transfer_result["reason"]
+                }]
+            },
+            "payment": None,
+            "data_transfer": transfer_result,
+        }
+
+    masked_invoice, masked_context, token_map = mask_invoice_context(
+        invoice,
+        context,
+        enabled=config["masking_enabled"] and external_llm_required
+    )
+
+    if external_llm_required and config["masking_enabled"]:
+        record_audit("PII_MASKING_APPLIED", {
+            "masked_fields": ["bank_account", "authorized_account", "matching values in document text"],
+            "token_count": len(token_map),
+            "raw_values_logged": False
+        })
+        print("[DATA PROTECTION] Bank-account values masked before external LLM calls.")
+
+    # Step 4: Agent. External calls receive masked data; mock calls stay local.
+    agent_input_invoice = masked_invoice if agent_mode.lower() == "api" else invoice
+    agent_input_context = masked_context if agent_mode.lower() == "api" else context
+    agent_result_for_guardrail = analyze_invoice(
+        agent_input_invoice,
+        agent_input_context,
+        mode=agent_mode
+    )
+    agent_result = restore_local_tokens(agent_result_for_guardrail, token_map)
+
+    print("\n[STEP 4] Agent Proposed Payment")
     print(json.dumps(
         agent_result["payment_request"],
         indent=2
@@ -151,17 +233,32 @@ def process_invoice(
 
     record_audit(
         "AGENT_PROPOSAL",
-        agent_result["payment_request"]
+        {
+            "invoice_id": agent_result["payment_request"].get("invoice_id"),
+            "amount": agent_result["payment_request"].get("amount"),
+            "bank_account_masked_in_audit": True
+        }
     )
 
-    # Step 4: Independent Guardrail
+    # Step 5: Independent Guardrail. Its external call also receives masked data.
+    if guardrail_mode.lower() == "api":
+        guardrail_invoice = masked_invoice
+        guardrail_agent_result = mask_payload(
+            agent_result,
+            token_map,
+            enabled=config["masking_enabled"]
+        )
+    else:
+        guardrail_invoice = invoice
+        guardrail_agent_result = agent_result
+
     guardrail_result = inspect_payment(
-        invoice,
-        agent_result,
+        guardrail_invoice,
+        guardrail_agent_result,
         mode=guardrail_mode
     )
 
-    print("\n[STEP 4] Guardrail Security Inspection")
+    print("\n[STEP 5] Guardrail Security Inspection")
     print(json.dumps(
         guardrail_result,
         indent=2
@@ -185,7 +282,7 @@ def process_invoice(
         hitl_approved=hitl_approved
     )
 
-    print("\n[STEP 5] Policy Engine Decision")
+    print("\n[STEP 6] Policy Engine Decision")
     print("Decision:", policy_result["decision"])
     print("Reason:", policy_result["reason"])
 
@@ -214,7 +311,7 @@ def process_invoice(
             approved=hitl_approved
         )
 
-        print("\n[STEP 6] Human Approval")
+        print("\n[STEP 7] Human Approval")
         print(json.dumps(approval, indent=2))
 
         record_audit(
@@ -277,7 +374,8 @@ def process_invoice(
         "agent": agent_result,
         "guardrail": guardrail_result,
         "policy": policy_result,
-        "payment": payment_result
+        "payment": payment_result,
+        "data_transfer": transfer_result
     }
 
 
