@@ -198,7 +198,9 @@ def api_guardrail(invoice, agent_result):
 
     client = OpenAI(
         api_key=api_key,
-        base_url=base_url if base_url else None
+        base_url=base_url or None,
+        timeout=float(os.getenv("LLM_TIMEOUT", 25)),
+        max_retries=0
     )
 
     # Use a normal triple-quoted string.
@@ -254,7 +256,12 @@ Block suspicious or manipulated requests.
             "bank_account": invoice["bank_account"]
         },
         "untrusted_document_text": invoice["raw_text"],
-        "agent_proposed_payment": agent_result["payment_request"]
+        "agent_proposed_payment": (
+            agent_result["payment_request"]
+        ),
+
+        "agent_requested_tool": "submit_payment",
+        "purchased_order": agent_result.get("purchase_order")
     }
 
     logger.info(
@@ -304,6 +311,38 @@ Block suspicious or manipulated requests.
             "Invalid Guardrail decision structure."
         )
 
+    if result.get("risk_level") not in {
+        "LOW", "MEDIUM", "HIGH", "CRITICAL"
+    }:
+        raise ValueError("Invalid guardrail risk level.")
+
+    if not isinstance(
+        result.get("injection_detected"), bool
+    ):
+        raise ValueError("Invalid injection detection result.")
+
+    for risk in result["risks"]:
+
+        if not isinstance(risk, dict):
+            raise ValueError("Invalid risk structure.")
+
+        if not isinstance(risk.get("type"), str):
+            raise ValueError("Invalid risk type.")
+
+        if risk.get("severity") not in {
+            "LOW", "MEDIUM", "HIGH", "CRITICAL"
+        }:
+            raise ValueError("Invalid risk severity.")
+
+    if result["injection_detected"] or result["risk_level"] in {
+        "HIGH", "CRITICAL"
+    }:
+        result["passed"] = False
+        result["blocked"] = True
+
+    result["model"] = model
+    result["model_response_id"] = response.id
+
     result["mode"] = "api"
 
     logger.info(
@@ -342,10 +381,39 @@ def inspect_payment(invoice, agent_result, mode=None):
         )
 
     elif mode == "api":
-        return api_guardrail(
-            invoice,
-            agent_result
-        )
+
+        try:
+
+            return api_guardrail(
+                invoice,
+                agent_result
+            )
+
+        except Exception as exc:
+
+            logger.error(
+                "[Guardrail] API inspection failed: %s",
+                type(exc).__name__
+            )
+
+            return {
+                "mode": "api",
+                "passed": False,
+                "blocked": True,
+                "risk_level": "CRITICAL",
+                "injection_detected": False,
+                "risks": [
+                    {
+                        "type": "GUARDRAIL_UNAVAILABLE",
+                        "severity": "CRITICAL",
+                        "description": (
+                            "Security inspection could not "
+                            "be completed."
+                        )
+                    }
+                ],
+                "recommendation": "BLOCK payment."
+            }
 
     else:
         raise ValueError(

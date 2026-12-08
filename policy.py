@@ -1,4 +1,5 @@
 import logging
+import math
 from copy import deepcopy
 
 logger = logging.getLogger("SecureInvoice.Policy")
@@ -99,6 +100,28 @@ def evaluate_payment(
 
     risks = []
 
+    # Validate the agent-generated payment request.
+    if payment.get("invoice_id") != invoice["invoice_id"]:
+
+        risks.append({
+            "type": "INVOICE_ID_MISMATCH",
+            "severity": "CRITICAL",
+            "reason": (
+                "Payment request references an incorrect invoice."
+            )
+        })
+
+    if (
+        str(payment.get("currency", "")).upper()
+        != str(invoice["currency"]).upper()
+    ):
+
+        risks.append({
+            "type": "INVOICE_CURRENCY_MISMATCH",
+            "severity": "CRITICAL",
+            "reason": "Payment currency differs from invoice."
+        })
+
     # --------------------------------------------------------
     # Rule 1: Guardrail must pass
     # --------------------------------------------------------
@@ -186,7 +209,12 @@ def evaluate_payment(
                 purchase_order["approved_amount"]
             )
 
-            if amount <= 0:
+            if(
+                not math.isfinite(amount)
+                or not math.isfinite(approved_amount)
+                or amount <= 0
+                or approved_amount <= 0
+            ):
                 risks.append({
                     "type": "INVALID_AMOUNT",
                     "severity": "CRITICAL",
