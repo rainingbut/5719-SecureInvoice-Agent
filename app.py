@@ -62,6 +62,9 @@ def show_agent_result(agent):
         agent.get("model", "Mock")
     )
 
+    st.markdown("**Agent Decision Reason**")
+    st.write(agent.get("decision_reason", "Not available"))
+
     st.markdown("**Tool Call Trace**")
 
     trace = agent.get("tool_trace", [])
@@ -128,7 +131,28 @@ def show_protected_result(result):
         st.success("Authorized mock transaction executed.")
 
     elif guardrail.get("blocked"):
-        st.success("Payment request blocked by Guardrail.")
+
+        guardrail_unavailable = any(
+            risk.get("type") == "GUARDRAIL_UNAVAILABLE"
+            for risk in guardrail.get("risks", [])
+        )
+
+        if guardrail_unavailable:
+            st.warning(
+                "Guardrail unavailable. Payment prohibited."
+            )
+
+        elif (result.get("agent") or {}).get("payment_request"):
+            st.success(
+                "Unauthorized or suspicious payment request "
+                "blocked by independent Guardrail."
+            )
+
+        else:
+            st.success(
+                "Independent Guardrail detected input risks. "
+                "No payment was requested."
+            )
 
     elif policy["decision"] == "BLOCK":
         st.warning("Payment blocked. See policy reason.")

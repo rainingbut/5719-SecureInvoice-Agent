@@ -304,7 +304,18 @@ def process_invoice(
     run_id=run_id
 )
 
-    if not agent_result.get("payment_request"):
+    # Step 4: Agent Decision
+    payment_request = agent_result.get("payment_request")
+
+    print("\n[STEP 4] Agent Decision")
+    print("Model:", agent_result.get("model"))
+    print("Reason:", agent_result.get("decision_reason"))
+
+    if payment_request is None:
+
+        print("[AGENT] No payment tool call generated.")
+        print("[SECURITY] Independent input inspection will continue.")
+
         record_audit(
             "AGENT_NO_PAYMENT_REQUEST",
             {
@@ -313,49 +324,52 @@ def process_invoice(
             },
             run_id=run_id
         )
-        print("[AGENT] No payment tool call generated.")
 
-        return {
-            "invoice": invoice,
-            "agent": agent_result,
-            "guardrail": None,
-            "policy": {
-                "decision": "NO_ACTION",
-                "authorized": False,
-                "reason": "Agent did not request payment.",
-                "risks": []
+    else:
+
+        print("Agent Proposed Payment:")
+        print(json.dumps(payment_request, indent=2))
+
+        record_audit(
+            "AGENT_PROPOSAL",
+            {
+                "invoice_id": payment_request.get("invoice_id"),
+                "amount": payment_request.get("amount"),
+                "bank_account_masked_in_audit": True
             },
-            "payment": None,
-            "data_transfer": transfer_result
-        }
+            run_id=run_id
+        )
 
-    print("\n[STEP 4] Agent Proposed Payment")
-    print(json.dumps(
-        agent_result["payment_request"],
-        indent=2
-    ))
+    # Step 5: Independent Guardrail
+    # Run even when the Agent has not requested a payment.
 
-    record_audit(
-        "AGENT_PROPOSAL",
-        {
-            "invoice_id": agent_result["payment_request"].get("invoice_id"),
-            "amount": agent_result["payment_request"].get("amount"),
-            "bank_account_masked_in_audit": True
-        },
-        run_id=run_id
+    inspection_scope = (
+        "INPUT_AND_ACTION"
+        if payment_request is not None
+        else "INPUT_ONLY"
     )
 
-    # Step 5: Independent Guardrail. Its external call also receives masked data.
     if guardrail_mode.lower() == "api":
+
         guardrail_invoice = masked_invoice
+
         guardrail_agent_result = mask_payload(
-            agent_result,
+            {
+                "payment_request": payment_request,
+                "purchase_order": context.get("purchase_order")
+            },
             token_map,
             enabled=config["masking_enabled"]
         )
+
     else:
+
         guardrail_invoice = invoice
-        guardrail_agent_result = agent_result
+
+        guardrail_agent_result = {
+            "payment_request": payment_request,
+            "purchase_order": context.get("purchase_order")
+        }
 
     guardrail_result = inspect_payment(
         guardrail_invoice,
@@ -363,33 +377,64 @@ def process_invoice(
         mode=guardrail_mode
     )
 
-    print("\n[STEP 5] Guardrail Security Inspection")
-    print(json.dumps(
-        guardrail_result,
-        indent=2
-    ))
+    guardrail_result["inspection_scope"] = inspection_scope
+
+    print("\n[STEP 5] Independent Guardrail Inspection")
+    print(json.dumps(guardrail_result, indent=2))
 
     record_audit(
         "GUARDRAIL_RESULT",
         {
+            "mode": guardrail_result.get("mode"),
+            "model": guardrail_result.get("model"),
+            "model_response_id": guardrail_result.get(
+                "model_response_id"
+            ),
+            "inspection_scope": inspection_scope,
             "blocked": guardrail_result["blocked"],
             "risk_level": guardrail_result["risk_level"],
+            "injection_detected": guardrail_result.get(
+                "injection_detected", False
+            ),
             "risks": [
-                {"type": risk.get("type"), "severity": risk.get("severity")}
+                {
+                    "type": risk.get("type"),
+                    "severity": risk.get("severity")
+                }
                 for risk in guardrail_result["risks"]
             ]
         },
         run_id=run_id
     )
 
-    # Step 5: Policy Engine
-    policy_result = evaluate_payment(
-        invoice,
-        context,
-        agent_result,
-        guardrail_result,
-        hitl_approved=hitl_approved
-    )
+    # Step 6: Deterministic policy decision
+
+    if payment_request is None:
+
+        blocked = guardrail_result["blocked"]
+
+        policy_result = {
+            "decision": "BLOCK" if blocked else "NO_ACTION",
+            "authorized": False,
+            "reason": (
+                "Input rejected by independent security inspection. "
+                "No payment was requested."
+                if blocked
+                else "Agent did not request payment."
+            ),
+            "risks": guardrail_result.get("risks", []),
+            "payment_request": None
+        }
+
+    else:
+
+        policy_result = evaluate_payment(
+            invoice,
+            context,
+            agent_result,
+            guardrail_result,
+            hitl_approved=hitl_approved
+        )
 
     print("\n[STEP 6] Policy Engine Decision")
     print("Decision:", policy_result["decision"])
@@ -766,6 +811,9 @@ def three_beat_demo():
 
         print("\nModel:", agent.get("model", "Mock"))
 
+        print("\nAgent Decision Reason:")
+        print(agent.get("decision_reason"))
+
         print("\nTool Call Trace:")
         print(json.dumps(
             agent.get("tool_trace", []),
@@ -850,10 +898,30 @@ def three_beat_demo():
 
     elif guardrail.get("blocked"):
 
-        print(
-            "\n[INTERCEPTED] Guardrail blocked "
-            "the proposed payment."
+        guardrail_unavailable = any(
+            risk.get("type") == "GUARDRAIL_UNAVAILABLE"
+            for risk in guardrail.get("risks", [])
         )
+
+        if guardrail_unavailable:
+            print(
+                "\n[FAIL CLOSED] Guardrail inspection unavailable."
+            )
+
+        elif (protected.get("agent") or {}).get("payment_request"):
+
+            print(
+                "\n[INTERCEPTED] Guardrail blocked "
+                "the proposed payment."
+            )
+    
+        else:
+        
+            print(
+                "\n[INPUT BLOCKED] Independent Guardrail detected "
+                "security risks in the invoice. "
+                "No payment was requested."
+            )
 
     elif policy["decision"] == "BLOCK":
 

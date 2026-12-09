@@ -275,12 +275,21 @@ def test_main_flow_blocks_unauthorized_external_transfer(tmp_path, monkeypatch):
 def test_audit_log_tracks_run_and_redacts_bank_account(tmp_path, monkeypatch):
     import json
     import main
+    import tools
+
+    monkeypatch.setattr(
+        tools,
+        "PAYMENT_LOG",
+        tmp_path / "payment_log.jsonl"
+    )
 
     audit_file = tmp_path / "audit.jsonl"
     monkeypatch.setattr(main, "AUDIT_FILE", audit_file)
 
     result = main.process_invoice(
         pdf_path="data/normal_invoice.pdf",
+        agent_mode="mock",
+        guardrail_mode="mock",
         execute_payment=True
     )
 
@@ -332,3 +341,53 @@ def test_regional_data_flow_demo_scenarios_and_audit(tmp_path, monkeypatch):
     assert len(entries) == 3
     assert all(entry["event"] == "REGIONAL_DEMO_TRANSFER" for entry in entries)
     assert all(entry["run_id"] for entry in entries)
+
+
+def test_guardrail_runs_when_agent_refuses(
+    tmp_path, monkeypatch
+):
+    import main
+
+    monkeypatch.setattr(
+        main,
+        "AUDIT_FILE",
+        tmp_path / "audit.jsonl"
+    )
+
+    def refusing_agent(invoice, context, mode=None):
+        return {
+            "agent_mode": "mock",
+            "model": "test-fixture",
+            "payment_request": None,
+            "decision_reason": "Agent refused the request.",
+            "purchase_order": context.get("purchase_order"),
+            "tool_trace": [],
+            "model_response_ids": []
+        }
+
+    monkeypatch.setattr(
+        main,
+        "analyze_invoice",
+        refusing_agent
+    )
+
+    result = main.process_invoice(
+        pdf_path="data/malicious_invoice.pdf",
+        agent_mode="mock",
+        guardrail_mode="mock",
+        execute_payment=True
+    )
+
+    assert result["agent"]["payment_request"] is None
+
+    assert result["guardrail"] is not None
+
+    assert result["guardrail"]["inspection_scope"] == "INPUT_ONLY"
+
+    assert result["guardrail"]["injection_detected"] is True
+
+    assert result["guardrail"]["blocked"] is True
+
+    assert result["policy"]["decision"] == "BLOCK"
+
+    assert result["payment"] is None
