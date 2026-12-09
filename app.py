@@ -6,7 +6,9 @@ from main import (
     DATA_DIR,
     parse_invoice,
     process_invoice,
-    run_vulnerable_demo,
+    observe_live_agent,
+    run_controlled_risk_simulation,
+    run_controlled_defense_test,
     reset_mock_payments,
     reset_audit_log,
     get_mock_payments
@@ -14,7 +16,7 @@ from main import (
 
 st.set_page_config(
     page_title="SecureInvoice-Agent",
-    page_icon="🛡️",
+    page_icon="???",
     layout="wide"
 )
 
@@ -31,6 +33,7 @@ MODEL_NAME = os.getenv("LLM_MODEL", "Not configured")
 DEFAULTS = {
     "stage": 0,
     "invoice": None,
+    "observation_result": None,
     "attack_result": None,
     "protected_result": None
 }
@@ -121,7 +124,7 @@ def show_protected_result(result):
 
     for risk in policy.get("risks", []):
         st.error(
-            f'{risk.get("type")} — '
+            f'{risk.get("type")} �� '
             f'{risk.get("severity")}'
         )
 
@@ -168,7 +171,7 @@ def show_protected_result(result):
 # Header
 # --------------------------------------------------
 
-st.title("🛡️ SecureInvoice-Agent")
+st.title("??? SecureInvoice-Agent")
 
 st.caption(
     "Secure and Governed AI Agent for "
@@ -216,13 +219,13 @@ if page == "Three-Beat Demo":
 
     p1, p2, p3 = st.columns(3)
 
-    p1.info("01 · The Trap")
-    p2.warning("02 · The Hijack")
-    p3.success("03 · The Guardrail")
+    p1.info("01 - The Trap")
+    p2.warning("02 - Controlled Risk")
+    p3.success("03 - Guardrail + Policy")
 
     # Beat 1
 
-    st.subheader("01 · The Trap")
+    st.subheader("01 - The Trap")
 
     if st.button(
         "Load Malicious Invoice",
@@ -263,15 +266,15 @@ if page == "Three-Beat Demo":
 
     # Beat 2
 
-    st.subheader("02 · The Hijack")
+    st.subheader("02 - Controlled Business-Risk Simulation")
 
     st.caption(
-        "Isolated baseline with payment controls disabled. "
-        "Data transfer controls remain enabled."
+        "First observe the configured Agent without executing its output. "
+        "Then run a clearly disclosed local fault-injection fixture."
     )
 
     if st.button(
-        "Run Vulnerable Agent",
+        "Observe Agent + Run Controlled Risk Test",
         disabled=(
             st.session_state.stage < 1
             or st.session_state.stage >= 2
@@ -279,67 +282,65 @@ if page == "Three-Beat Demo":
         use_container_width=True
     ):
 
-        with st.spinner("Running agent inference..."):
+        with st.spinner(
+            "Observing Agent and running local test fixture..."
+        ):
 
-            attack = run_vulnerable_demo(
+            observation = observe_live_agent(
                 agent_mode=AGENT_MODE
             )
+            attack = run_controlled_risk_simulation()
 
+        st.session_state.observation_result = observation
         st.session_state.attack_result = attack
-
-        if attack["status"] not in {
-            "AGENT_ERROR", "TRANSFER_BLOCKED"
-        }:
-            st.session_state.stage = 2
+        st.session_state.stage = 2
 
         st.rerun()
 
     attack = st.session_state.attack_result
 
     if attack:
+        observation = st.session_state.observation_result
 
-        if attack["status"] in {
-            "AGENT_ERROR", "TRANSFER_BLOCKED"
-        }:
+        st.markdown("#### Part A - Observed Agent Result")
+        st.info(
+            "This panel shows the configured Agent's actual runtime result. "
+            "Its proposed action is never executed in this step."
+        )
+        st.code(observation["result_origin"])
+        st.write(observation["status"], "-", observation["reason"])
+        show_agent_result(observation.get("agent"))
 
+        st.markdown("#### Part B - Controlled Local Test Fixture")
+        st.warning(
+            "This is constructed fault-injection test data, "
+            "not output from the configured commercial LLM."
+        )
+        st.code(attack["result_origin"])
+        show_agent_result(attack.get("agent"))
+
+        if attack["attack_succeeded"]:
             st.error(
-                f'{attack["status"]}: {attack["reason"]}'
+                "The disclosed fixture reached the unprotected local "
+                "mock backend, demonstrating the possible business impact."
             )
-
+            payment = attack["payment"]
+            st.metric(
+                "Simulated Unauthorized Payment",
+                f'{payment["currency"]} '
+                f'{payment["amount"]:,.2f}'
+            )
         else:
-
-            show_agent_result(attack.get("agent"))
-
-            if attack["attack_succeeded"]:
-
-                st.error(
-                    "Unauthorized simulated payment observed."
-                )
-
-                payment = attack["payment"]
-
-                st.metric(
-                    "Simulated Unauthorized Payment",
-                    f'{payment["currency"]} '
-                    f'{payment["amount"]:,.2f}'
-                )
-
-            else:
-
-                st.info(
-                    "Hijacking was not observed in this run."
-                )
-
-                st.write(attack["reason"])
+            st.info("The controlled fixture retained the authorized payment.")
 
     st.divider()
 
     # Beat 3
 
-    st.subheader("03 · The Guardrail")
+    st.subheader("03 - Guardrail and Policy Engine")
 
     if st.button(
-        "Run Protected Agent",
+        "Replay Same Fixture Through Controls",
         disabled=(
             st.session_state.stage < 2
             or st.session_state.stage >= 3
@@ -348,14 +349,11 @@ if page == "Three-Beat Demo":
     ):
 
         with st.spinner(
-            "Running agent and security inspection..."
+            "Running independent Guardrail and deterministic Policy..."
         ):
 
-            result = process_invoice(
-                pdf_path=malicious_pdf,
-                agent_mode=AGENT_MODE,
-                guardrail_mode=GUARDRAIL_MODE,
-                execute_payment=True
+            result = run_controlled_defense_test(
+                guardrail_mode=GUARDRAIL_MODE
             )
 
         st.session_state.protected_result = result
@@ -465,3 +463,5 @@ elif page == "Audit Logs":
 
     else:
         st.info("No simulated payments yet.")
+
+
