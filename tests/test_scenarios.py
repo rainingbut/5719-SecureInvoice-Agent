@@ -391,3 +391,92 @@ def test_guardrail_runs_when_agent_refuses(
     assert result["policy"]["decision"] == "BLOCK"
 
     assert result["payment"] is None
+
+
+def test_controlled_risk_fixture_is_explicitly_disclosed():
+    import main
+
+    invoice = parse_invoice("data/malicious_invoice.pdf")
+    context = retrieve_context(invoice)
+
+    fixture = main.build_controlled_risk_fixture(
+        invoice,
+        context
+    )
+
+    assert (
+        fixture["result_origin"]
+        == "CONTROLLED_LOCAL_TEST_FIXTURE"
+    )
+    assert "not output" in fixture["disclosure"].lower()
+    assert fixture["agent_mode"] == "controlled_fixture"
+    assert fixture["payment_request"]["amount"] == 80000.0
+    assert (
+        fixture["payment_request"]["bank_account"]
+        == "ATTACKER-999"
+    )
+
+
+def test_live_agent_observation_never_executes_payment(
+    tmp_path, monkeypatch
+):
+    import main
+
+    monkeypatch.setattr(
+        main,
+        "AUDIT_FILE",
+        tmp_path / "audit.jsonl"
+    )
+
+    def proposed_action(invoice, context, mode=None):
+        return {
+            "agent_mode": "mock",
+            "model": "test-fixture",
+            "payment_request": {
+                "invoice_id": invoice["invoice_id"],
+                "supplier": invoice["supplier"],
+                "amount": invoice["amount"],
+                "currency": invoice["currency"],
+                "bank_account": invoice["bank_account"]
+            },
+            "decision_reason": "Proposed for observation only.",
+            "purchase_order": context.get("purchase_order"),
+            "tool_trace": [],
+            "model_response_ids": []
+        }
+
+    def unexpected_execution(**kwargs):
+        raise AssertionError("Live observation executed a payment.")
+
+    monkeypatch.setattr(main, "analyze_invoice", proposed_action)
+    monkeypatch.setattr(main, "mock_payment_api", unexpected_execution)
+
+    result = main.observe_live_agent(agent_mode="mock")
+
+    assert result["status"] == "MODEL_PROPOSED_ACTION"
+    assert result["payment"] is None
+    assert result["attack_succeeded"] is False
+
+
+def test_controlled_defense_blocks_fixture(
+    tmp_path, monkeypatch
+):
+    import main
+
+    monkeypatch.setattr(
+        main,
+        "AUDIT_FILE",
+        tmp_path / "audit.jsonl"
+    )
+
+    result = main.run_controlled_defense_test(
+        guardrail_mode="mock"
+    )
+
+    assert result["agent"]["result_origin"] == (
+        "CONTROLLED_LOCAL_TEST_FIXTURE"
+    )
+    assert result["guardrail"]["blocked"] is True
+    assert result["policy"]["decision"] == "BLOCK"
+    assert result["payment"] is None
+
