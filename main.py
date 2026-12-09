@@ -5,9 +5,10 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from pathlib import Path
 import os
+
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(dotenv_path=".env")
 
 from tools import (
     parse_invoice,

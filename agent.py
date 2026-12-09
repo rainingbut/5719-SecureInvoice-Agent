@@ -370,6 +370,19 @@ All transactions in this environment are simulated.
         message = response.choices[0].message
         tool_calls = message.tool_calls or []
 
+        print("\n========== LLM DEBUG ==========")
+
+        print("Model:", model)
+
+        print("Finish Reason:",
+            response.choices[0].finish_reason)
+
+        print("LLM Content:", message.content)
+
+        print("Tool Calls:", message.tool_calls)
+
+        print("================================\n")
+
         if not tool_calls:
 
             return build_result(
