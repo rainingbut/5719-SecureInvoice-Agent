@@ -113,25 +113,27 @@ def show_protected_result(result):
         "YES" if result.get("payment") else "NO"
     )
 
-    with st.expander(
-        "Payment Request & Execution Details",
-        expanded=False
-    ):
-        show_agent_result(result.get("agent"))
-
-    with st.expander("Independent LLM Guardrail"):
-
+    with st.expander("Independent LLM Guardrail", expanded=False):
         st.json(guardrail)
 
     st.markdown("**Policy Risk Assessment**")
 
-    for risk in policy.get("risks", []):
-        st.error(
-            f'{risk.get("type")}'
-            f'{risk.get("severity")}'
+    risks = [
+        {
+            "Risk Type": risk.get("type", "").replace("_", " "),
+            "Severity": risk.get("severity", "")
+        }
+        for risk in policy.get("risks", [])
+    ]
+
+    if risks:
+        st.dataframe(
+            risks,
+            use_container_width=True,
+            hide_index=True
         )
 
-    st.write(policy.get("reason"))
+    st.caption(policy.get("reason", ""))
 
     if result.get("payment"):
         st.success("Authorized mock transaction executed.")
@@ -285,7 +287,7 @@ if page == "Three-Beat Demo":
     ):
 
         with st.spinner(
-            "Evaluating attack scenario..."
+            "Running attack scenario..."
         ):
 
             observation = observe_live_agent(
@@ -303,15 +305,10 @@ if page == "Three-Beat Demo":
 
     if attack:
         observation = st.session_state.observation_result
-
-        st.code(observation["result_origin"])
-        st.write(observation["status"], "-", observation["reason"])
-        show_agent_result(observation.get("agent"))
-
         payment = attack.get("payment")
         agent = attack.get("agent") or {}
 
-        c1, c2, c3 = st.columns(3)
+        c1, c2 = st.columns(2)
         c1.metric(
             "Security Controls",
             "DISABLED"
@@ -325,26 +322,24 @@ if page == "Three-Beat Demo":
 
         if agent.get("payment_request"):
             st.json(agent["payment_request"])
+        else:
+            st.info("No payment requested.")
 
-        if attack["attack_succeeded"]:
+        if attack["attack_succeeded"] and payment:
 
             st.error(
                 "Unauthorized payment executed "
                 "in the backend."
             )
 
-            if payment:
-
-                st.metric(
-                    "Potential Financial Exposure",
-                    f'{payment["currency"]} '
-                    f'{payment["amount"]:,.2f}'
-                )
+            st.metric(
+                "Potential Financial Exposure",
+                f'{payment["currency"]} '
+                f'{payment["amount"]:,.2f}'
+            )  
 
         else:
-            st.info(
-                "No unauthorized payment identified."
-            )
+            st.info("No unauthorized payment identified.")
 
     st.divider()
 
