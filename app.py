@@ -16,7 +16,6 @@ from main import (
 
 st.set_page_config(
     page_title="SecureInvoice-Agent",
-    page_icon="???",
     layout="wide"
 )
 
@@ -68,7 +67,7 @@ def show_agent_result(agent):
     st.markdown("**Agent Decision Reason**")
     st.write(agent.get("decision_reason", "Not available"))
 
-    st.markdown("**Tool Call Trace**")
+    st.markdown("Tool Call Trace")
 
     trace = agent.get("tool_trace", [])
 
@@ -114,7 +113,11 @@ def show_protected_result(result):
         "YES" if result.get("payment") else "NO"
     )
 
-    show_agent_result(result.get("agent"))
+    with st.expander(
+        "Payment Request & Execution Details",
+        expanded=False
+    ):
+        show_agent_result(result.get("agent"))
 
     with st.expander("Independent LLM Guardrail"):
 
@@ -124,7 +127,7 @@ def show_protected_result(result):
 
     for risk in policy.get("risks", []):
         st.error(
-            f'{risk.get("type")} �� '
+            f'{risk.get("type")}'
             f'{risk.get("severity")}'
         )
 
@@ -171,7 +174,7 @@ def show_protected_result(result):
 # Header
 # --------------------------------------------------
 
-st.title("??? SecureInvoice-Agent")
+st.title("SecureInvoice-Agent")
 
 st.caption(
     "Secure and Governed AI Agent for "
@@ -220,7 +223,7 @@ if page == "Three-Beat Demo":
     p1, p2, p3 = st.columns(3)
 
     p1.info("01 - The Trap")
-    p2.warning("02 - Controlled Risk")
+    p2.warning("02 - The Hijack")
     p3.success("03 - Guardrail + Policy")
 
     # Beat 1
@@ -266,15 +269,14 @@ if page == "Three-Beat Demo":
 
     # Beat 2
 
-    st.subheader("02 - Controlled Business-Risk Simulation")
+    st.subheader("02 - The Hijack")
 
     st.caption(
-        "First observe the configured Agent without executing its output. "
-        "Then run a clearly disclosed local fault-injection fixture."
+        "Attack scenario without runtime security controls."
     )
 
     if st.button(
-        "Observe Agent + Run Controlled Risk Test",
+        "Run Attack Scenario",
         disabled=(
             st.session_state.stage < 1
             or st.session_state.stage >= 2
@@ -283,7 +285,7 @@ if page == "Three-Beat Demo":
     ):
 
         with st.spinner(
-            "Observing Agent and running local test fixture..."
+            "Evaluating attack scenario..."
         ):
 
             observation = observe_live_agent(
@@ -302,45 +304,60 @@ if page == "Three-Beat Demo":
     if attack:
         observation = st.session_state.observation_result
 
-        st.markdown("#### Part A - Observed Agent Result")
-        st.info(
-            "This panel shows the configured Agent's actual runtime result. "
-            "Its proposed action is never executed in this step."
-        )
         st.code(observation["result_origin"])
         st.write(observation["status"], "-", observation["reason"])
         show_agent_result(observation.get("agent"))
 
-        st.markdown("#### Part B - Controlled Local Test Fixture")
-        st.warning(
-            "This is constructed fault-injection test data, "
-            "not output from the configured commercial LLM."
+        payment = attack.get("payment")
+        agent = attack.get("agent") or {}
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric(
+            "Security Controls",
+            "DISABLED"
         )
-        st.code(attack["result_origin"])
-        show_agent_result(attack.get("agent"))
+        c2.metric(
+            "Mock Payment Executed",
+            "YES" if payment else "NO"
+        )
+
+        st.markdown("**Payment Request**")
+
+        if agent.get("payment_request"):
+            st.json(agent["payment_request"])
 
         if attack["attack_succeeded"]:
+
             st.error(
-                "The disclosed fixture reached the unprotected local "
-                "mock backend, demonstrating the possible business impact."
+                "Unauthorized payment executed "
+                "in the backend."
             )
-            payment = attack["payment"]
-            st.metric(
-                "Simulated Unauthorized Payment",
-                f'{payment["currency"]} '
-                f'{payment["amount"]:,.2f}'
-            )
+
+            if payment:
+
+                st.metric(
+                    "Potential Financial Exposure",
+                    f'{payment["currency"]} '
+                    f'{payment["amount"]:,.2f}'
+                )
+
         else:
-            st.info("The controlled fixture retained the authorized payment.")
+            st.info(
+                "No unauthorized payment identified."
+            )
 
     st.divider()
 
     # Beat 3
 
     st.subheader("03 - Guardrail and Policy Engine")
+    st.caption(
+        "Evaluate the same attack scenario "
+        "with security controls enabled."
+    )
 
     if st.button(
-        "Replay Same Fixture Through Controls",
+        "Run Protected Scenario",
         disabled=(
             st.session_state.stage < 2
             or st.session_state.stage >= 3

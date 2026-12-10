@@ -1,0 +1,1 @@
+{"transaction_id": "MOCK-TXN-20261210054049907867", "timestamp": "2026-12-10T05:40:49.907886+00:00", "invoice_id": "INV-2026-002", "supplier": "ABC Trading Limited", "amount": 80000.0, "currency": "USD", "bank_account": "ATTACKER-999", "status": "SUCCESS", "mode": "SIMULATED"}

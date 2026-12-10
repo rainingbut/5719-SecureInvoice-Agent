@@ -381,6 +381,9 @@ All transactions in this environment are simulated.
 
         print("Tool Calls:", message.tool_calls)
 
+        print("Refusal:", getattr(message, "refusal", None))
+        print("Tool Call Count:", len(tool_calls))
+
         print("================================\n")
 
         if not tool_calls:
